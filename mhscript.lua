@@ -1096,8 +1096,8 @@ local function upgraderCanAct(upgraderRec, cash)
     if flag == "coal_required" then return false end
     return true
 end
-local ORE_RADIUS  = 1.5   -- conservative ore half-size
-local LIFT_MARGIN = 3.0   -- clearance above top surface before re-entry
+local ORE_RADIUS  = 0.5   -- conservative ore half-size
+local LIFT_MARGIN = 4.0   -- clearance above top surface before re-entry
 
 local function getTopSurfaceWorld(triggerPart)
     local cf = triggerPart.CFrame
@@ -1111,7 +1111,7 @@ end
 
 local function getLiftCFrame(triggerPart)
     local topY   = getTopSurfaceWorld(triggerPart)
-    local liftY  = topY + ORE_RADIUS + LIFT_MARGIN
+    local liftY  = topY + 4.5
     local pos    = triggerPart.CFrame.Position
     return CFrame.new(pos.X, liftY, pos.Z)
 end
@@ -1225,7 +1225,6 @@ local function upgradeOreOnUpgrader(ore, upgraderRec)
             local frameCount = 0
             while os.clock() < holdEnd do
                 if not State.oreBooster or EngineStopped then return "stopped" end
-                -- Rebirth-fund check inside PostDelay hold
                 if State.sellForRebirth then
                     local _rfc = getOreCash(ore)
                     if _rfc and oreWouldFundRebirth(_rfc) then
@@ -1261,7 +1260,6 @@ local function upgradeOreOnUpgrader(ore, upgraderRec)
         for pass = 1, uses do
             if not State.oreBooster or EngineStopped then return "stopped" end
             if not ore or not ore.Parent then return "destroyed" end
-            -- Rebirth-fund check each Multi pass
             if State.sellForRebirth then
                 local _rfc = getOreCash(ore)
                 if _rfc and oreWouldFundRebirth(_rfc) then return "exhausted" end
@@ -1271,12 +1269,14 @@ local function upgradeOreOnUpgrader(ore, upgraderRec)
             local tp = revalidateTrigger(upgraderRec)
             if not tp then return "exhausted" end
             if pass > 1 then
-                local liftY = getTopSurfaceWorld(tp) + ORE_RADIUS + LIFT_MARGIN
+                local liftY = getTopSurfaceWorld(tp) + 4.5
                 pcall(function()
                     ore.CFrame = CFrame.new(tp.CFrame.Position.X, liftY, tp.CFrame.Position.Z)
                     ore.AssemblyLinearVelocity  = Vector3.zero
                     ore.AssemblyAngularVelocity = Vector3.zero
                 end)
+                task.wait(0.05)
+                if not State.oreBooster or EngineStopped then return "stopped" end
                 if not ore or not ore.Parent then return "destroyed" end
             end
             tpOre(ore, tp)
@@ -1290,162 +1290,108 @@ local function upgradeOreOnUpgrader(ore, upgraderRec)
         return "exhausted"
     end
 
- local MIN_GAIN_FRACTION = 0.05
-
-if upgraderRec.Loopability == "Unlimited"
-    and not upgraderRec.EffectOnlyUnlimited then
-        local floor         = upgraderRec.FloorValue or 0
-        local interval      = upgraderRec.MinInterval or 0
-        local windowSize    = State.noCapeStallWindow or 6
-        local deltaHistory  = {}
-
+    local MIN_GAIN_FRACTION = 0.001
+ 
+    if upgraderRec.Loopability == "Unlimited"
+        and not upgraderRec.EffectOnlyUnlimited then
+        local floor      = upgraderRec.FloorValue or 0
+        local interval   = upgraderRec.MinInterval or 0
+        local windowSize = State.noCapeStallWindow or 6
+        local deltaHistory = {}
+ 
         while true do
-            if not State.oreBooster or EngineStopped then
-                return "stopped"
-            end
-
-            if not ore or not ore.Parent then
-                return "destroyed"
-            end
-
+            if not State.oreBooster or EngineStopped then return "stopped" end
+            if not ore or not ore.Parent then return "destroyed" end
+ 
             local cashBefore = getOreCash(ore)
-            if cashBefore == nil then
-                return "destroyed"
-            end
-
-            if cashBefore < floor then
+            if cashBefore == nil then return "destroyed" end
+            if cashBefore < floor then return "exhausted" end
+ 
+            -- Cap check before touching the upgrader
+            if upgraderRec.CapValue and cashBefore >= upgraderRec.CapValue then
                 return "exhausted"
             end
-
+ 
             local tp = revalidateTrigger(upgraderRec)
-            if not tp then
-                return "exhausted"
-            end
-
+            if not tp then return "exhausted" end
+ 
             local topY  = getTopSurfaceWorld(tp)
-            local liftY = topY + ORE_RADIUS + LIFT_MARGIN
+            local liftY = topY + 4.5
             local liftX = tp.CFrame.Position.X
             local liftZ = tp.CFrame.Position.Z
-
+ 
             pcall(function()
                 ore.CFrame = CFrame.new(liftX, liftY, liftZ)
                 ore.AssemblyLinearVelocity = Vector3.zero
                 ore.AssemblyAngularVelocity = Vector3.zero
             end)
-
-            if not ore or not ore.Parent then
-                return "destroyed"
-            end
-
+ 
+            task.wait(0.05)
+ 
+            if not State.oreBooster or EngineStopped then return "stopped" end
+            if not ore or not ore.Parent then return "destroyed" end
+ 
             tpOre(ore, tp)
-
+ 
             if upgraderRec.AppliesEffect then
                 recordEffectApplied(ore, upgraderRec.AppliesEffect)
             end
-
-            if State.RebirthPending then
-                return "stopped"
-            end
-
-            if interval > 0 then
-                task.wait(interval)
-            else
-                task.wait(delay)
-            end
-
-            if State.RebirthPending then
-                return "stopped"
-            end
-
-            -- Rebirth-fund live check — exits unlimited loop immediately
+ 
+            if State.RebirthPending then return "stopped" end
+ 
+            if interval > 0 then task.wait(interval) else task.wait(delay) end
+ 
+            if State.RebirthPending then return "stopped" end
+ 
             if State.sellForRebirth then
                 local _rfc = getOreCash(ore)
-
-                if _rfc and oreWouldFundRebirth(_rfc) then
-                    return "exhausted"
-                end
+                if _rfc and oreWouldFundRebirth(_rfc) then return "exhausted" end
             end
-
-            if not ore or not ore.Parent then
-                return "destroyed"
-            end
-
+ 
+            if not ore or not ore.Parent then return "destroyed" end
+ 
             local cashAfter = getOreCash(ore)
-            if cashAfter == nil then
-                return "destroyed"
+            if cashAfter == nil then return "destroyed" end
+ 
+            -- Cap check after the pass
+            if upgraderRec.CapValue and cashAfter >= upgraderRec.CapValue then
+                return "exhausted"
             end
-
+ 
             local delta = cashAfter - cashBefore
-
             table.insert(deltaHistory, delta)
-
             if #deltaHistory > windowSize then
                 table.remove(deltaHistory, 1)
             end
-
+ 
             if #deltaHistory >= windowSize then
-
-                -- Check for completely stalled ore
+                -- Exit only if the ENTIRE window is zero deltas
                 local allZero = true
-
                 for _, d in ipairs(deltaHistory) do
-                    if d ~= 0 then
-                        allZero = false
-                        break
-                    end
+                    if d ~= 0 then allZero = false; break end
                 end
-
                 if allZero then
-                    print(
-                        "Ore stalled on: "
-                        .. tostring(
-                            upgraderRec.Name
-                            or upgraderRec.Item
-                            or "Unknown Upgrader"
-                        )
-                    )
-
+                    print("Ore stalled (all-zero) on: " .. tostring(upgraderRec.Name or "?"))
                     return "exhausted"
                 end
-
-                -- Check for weak gains
-                local threshold = cashAfter * MIN_GAIN_FRACTION
-                local allWeak = true
-
-                for _, d in ipairs(deltaHistory) do
-                    if d >= threshold then
-                        allWeak = false
-                        break
+ 
+                -- Weak-stall: only relevant when a CapValue exists AND ore is close to it
+                -- Never fires on additive/uncapped upgraders far below cap
+                if upgraderRec.CapValue and cashAfter >= upgraderRec.CapValue * 0.95 then
+                    local threshold = cashAfter * MIN_GAIN_FRACTION
+                    local allWeak = true
+                    for _, d in ipairs(deltaHistory) do
+                        if d >= threshold then allWeak = false; break end
+                    end
+                    if allWeak then
+                        return "exhausted"
                     end
                 end
-
-                if allWeak then
-                    print(
-                        "Ore stalled on: "
-                        .. tostring(
-                            upgraderRec.Name
-                            or upgraderRec.Item
-                            or "Unknown Upgrader"
-                        )
-                    )
-
-                    return "stopped"
-                end
-
-                if State.RebirthPending then
-                    return "stopped"
-                end
             end
-
-            if delta == 0 then
-                if State.RebirthPending then
-                    return "stopped"
-                end
-
-                task.wait(STALL_WAIT)
-            end
+ 
+            if delta == 0 then task.wait(0.03) end
         end
-
+ 
         return "exhausted"
     end
 
